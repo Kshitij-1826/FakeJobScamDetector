@@ -1,7 +1,8 @@
 from fastapi import FastAPI
 import nltk
-
 nltk.download("stopwords")
+nltk.download("wordnet")
+nltk.download("omw-1.4")
 from nltk.corpus import stopwords
 from pydantic import BaseModel
 from typing import List
