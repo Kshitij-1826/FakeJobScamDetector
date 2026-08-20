@@ -1,4 +1,8 @@
 from fastapi import FastAPI
+import nltk
+
+nltk.download("stopwords")
+from nltk.corpus import stopwords
 from pydantic import BaseModel
 from typing import List
 from fastapi.middleware.cors import CORSMiddleware
