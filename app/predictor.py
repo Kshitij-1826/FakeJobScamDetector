@@ -9,17 +9,32 @@ from app.rules import (
 )
 from app.company_checker import check_company
 
+
+# Load trained ML model and vectorizer
 model = joblib.load("models/logistic_model.pkl")
 vectorizer = joblib.load("models/tfidf_vectorizer.pkl")
 
 
-def risk_level(probability):
-    if probability >= 0.80:
-        return "HIGH"
-    elif probability >= 0.40:
-        return "MEDIUM"
-    else:
+# -------------------------------------------------
+# RISK LEVEL
+# Based ONLY on overall risk score
+# -------------------------------------------------
+
+def risk_level(score):
+
+    if score <= 30:
         return "LOW"
+
+    elif score <= 70:
+        return "MEDIUM"
+
+    else:
+        return "HIGH"
+
+
+# -------------------------------------------------
+# RECOMMENDATION
+# -------------------------------------------------
 
 def recommendation(level):
 
@@ -32,51 +47,132 @@ def recommendation(level):
     else:
         return "✅ Appears Genuine"
 
-def calculate_company_score(salary, payment, contact, scam):
 
-    score = 100
+# -------------------------------------------------
+# SUMMARY
+# -------------------------------------------------
 
-    if payment:
-        score -= 30
+def summary(level):
 
-    if contact:
-        score -= 15
+    if level == "HIGH":
+        return "This job posting is highly likely to be fraudulent."
 
+    elif level == "MEDIUM":
+        return "This job posting contains some suspicious indicators."
+
+    else:
+        return "This job posting appears to be genuine."
+
+
+# -------------------------------------------------
+# RULE RISK SCORE
+# -------------------------------------------------
+
+def calculate_rule_risk(salary, payment, contact, scam):
+
+    score = 0
+
+    # Salary alone is only a small warning
     if salary:
-        score -= 10
+        score += 10
 
+    # Payment request is a strong warning
+    if payment:
+        score += 40
+
+    # Personal contact information
+    if contact:
+        score += 15
+
+    # Scam phrases
     if scam:
-        score -= 10
+        score += min(len(scam) * 10, 30)
 
-    return max(score, 0)
+    return min(score, 100)
+
+
+# -------------------------------------------------
+# FINAL PREDICTION
+# -------------------------------------------------
 
 def predict_job(post_text):
+
+    # -----------------------------
+    # ML MODEL
+    # -----------------------------
 
     cleaned = clean_text(post_text)
 
     vector = vectorizer.transform([cleaned])
 
-    probability = float(model.predict_proba(vector)[0][1])
-    confidence_score = round(probability * 100)
+    probability = float(
+        model.predict_proba(vector)[0][1]
+    )
 
-    prediction = int(model.predict(vector)[0])
+    prediction = int(
+        model.predict(vector)[0]
+    )
+
+    # ML fraud risk: 0-100
+    ml_risk = probability * 100
+
+    # -----------------------------
+    # RULE DETECTION
+    # -----------------------------
 
     salary = detect_salary(post_text)
     payment = detect_payment(post_text)
     contact = detect_contact(post_text)
     scam = detect_scam_phrases(post_text)
+
+    # -----------------------------
+    # COMPANY VERIFICATION
+    # -----------------------------
+
     company = check_company(post_text)
-    overall_score = int(
-        (company["score"] * 0.4) +
-        ((100 - confidence_score) * 0.6)
+
+    company_score = int(company["score"])
+
+    # Convert company trust into risk
+    # High company score = low risk
+    company_risk = 100 - company_score
+
+    # -----------------------------
+    # RULE RISK
+    # -----------------------------
+
+    rule_risk = calculate_rule_risk(
+        salary,
+        payment,
+        contact,
+        scam
     )
 
-    company_score = calculate_company_score(
-    salary,
-    payment,
-    contact,
-    scam
-)
+    # -----------------------------
+    # FINAL OVERALL RISK SCORE
+    # -----------------------------
+
+    overall_score = int(round(
+        (ml_risk * 0.60) +
+        (company_risk * 0.20) +
+        (rule_risk * 0.20)
+    ))
+
+    # Always keep score between 0 and 100
+    overall_score = max(0, min(overall_score, 100))
+
+    # -----------------------------
+    # RISK LEVEL
+    # IMPORTANT:
+    # Risk is now based on
+    # overall_score
+    # -----------------------------
+
+    level = risk_level(overall_score)
+
+    # -----------------------------
+    # REASONS
+    # -----------------------------
 
     reasons = []
 
@@ -87,59 +183,58 @@ def predict_job(post_text):
         reasons.append(f"Payment request: {p}")
 
     for c in contact:
-        reasons.append(f"Contact information found: {c}")
+        reasons.append(
+            f"Contact information found: {c}"
+        )
 
     for phrase in scam:
-        reasons.append(f"Scam phrase detected: {phrase}")
+        reasons.append(
+            f"Scam phrase detected: {phrase}"
+        )
 
-    if probability >= 0.80:
-        risk = "High"
-
-    elif probability >= 0.50:
-        risk = "Medium"
-
-    else:
-        risk = "Low"
-
-    level = risk_level(probability)
+    # -----------------------------
+    # FINAL RESPONSE
+    # -----------------------------
 
     return {
-        "prediction": int(prediction),
 
-        "fraud_probability": round(float(probability), 4),
+        "prediction": prediction,
 
-        "confidence": f"{probability*100:.2f}%",
+        "fraud_probability": round(
+            probability,
+            4
+        ),
 
-        "confidence_score": confidence_score,
+        "confidence": f"{(1 - probability) * 100:.2f}%",
 
-        "overall_score": overall_score,
+        "confidence_score": round(
+            (1 - probability) * 100
+        ),
 
         "company_name": company["company_name"],
 
         "company_verified": company["verified"],
 
-        "company_score": company["score"],
+        "company_score": company_score,
+
+        "overall_score": overall_score,
 
         "risk_level": level,
 
         "recommendation": recommendation(level),
 
-        "summary": (
-            "This job posting is highly likely to be fraudulent."
-            if level == "HIGH"
-            else
-            "This job posting contains some suspicious indicators."
-            if level == "MEDIUM"
-            else
-            "This job posting appears to be genuine."
-        ),
+        "summary": summary(level),
 
         "rules_triggered": {
-        "salary": salary,
-        "payment": payment,
-        "contact": contact,
-        "scam_phrases": scam
+
+            "salary": salary,
+
+            "payment": payment,
+
+            "contact": contact,
+
+            "scam_phrases": scam
         },
 
-    "reasons": reasons
-}
+        "reasons": reasons
+    }

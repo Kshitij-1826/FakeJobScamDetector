@@ -41,19 +41,86 @@ scam_phrases = [
 # -----------------------------
 
 def detect_salary(text):
-    matches = re.finditer(salary_pattern, text, re.IGNORECASE)
+    matches = re.finditer(
+        salary_pattern,
+        text,
+        re.IGNORECASE
+    )
+
     return [match.group() for match in matches]
 
 
 def detect_payment(text):
+    """
+    Detects payment-related requests while ignoring
+    explicitly negated statements such as:
+
+    "No registration fee is required."
+    "We do not charge a registration fee."
+    "There is no payment required."
+    """
+
     text = text.lower()
-    return [word for word in payment_keywords if word in text]
+
+    detected = []
+
+    for keyword in payment_keywords:
+
+        # Find every occurrence of the payment keyword
+        for match in re.finditer(
+            re.escape(keyword),
+            text,
+            re.IGNORECASE
+        ):
+
+            start = match.start()
+
+            # Look at the text immediately before the keyword.
+            # This helps detect phrases such as:
+            #
+            # "no registration fee"
+            # "not a registration fee"
+            # "without registration fee"
+            #
+            preceding_text = text[max(0, start - 60):start]
+
+            negation_patterns = [
+                r"\bno\b",
+                r"\bnot\b",
+                r"\bwithout\b",
+                r"\bnever\b",
+                r"\bdoes not\b",
+                r"\bdo not\b",
+                r"\bdon't\b",
+                r"\bdoesn't\b",
+                r"\bfree of\b"
+            ]
+
+            is_negated = any(
+                re.search(pattern, preceding_text)
+                for pattern in negation_patterns
+            )
+
+            if not is_negated:
+                detected.append(keyword)
+                break
+
+    return detected
 
 
 def detect_contact(text):
-    return re.findall(contact_pattern, text, re.IGNORECASE)
+    return re.findall(
+        contact_pattern,
+        text,
+        re.IGNORECASE
+    )
 
 
 def detect_scam_phrases(text):
     text = text.lower()
-    return [phrase for phrase in scam_phrases if phrase in text]
+
+    return [
+        phrase
+        for phrase in scam_phrases
+        if phrase in text
+    ]
